@@ -12,6 +12,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import WeeklyIncomeHero from "../components/WeeklyIncomeHero";
 import BacktestSignalLog from "../components/BacktestSignalLog";
 import BacktestResultsTable from "../components/BacktestResultsTable";
+import TwoWeekTradeResults from "../components/TwoWeekTradeResults";
 import { useAuth } from "../contexts/AuthContext";
 
 
@@ -2036,6 +2037,11 @@ function WeeklyIncomeContent() {
               <h3 className="text-white font-bold text-base mt-0.5">Biweekly Backtest Results</h3>
               <p className="text-gray-500 text-xs mt-0.5 mb-4">Completed two-week modeled results — aggregated from historical trade data.</p>
               <BacktestResultsTable isMember={true} />
+            </div>
+
+            {/* ── Real signals, last 2 weeks ── */}
+            <div className="mt-10 mb-2 px-4 sm:px-0">
+              <TwoWeekTradeResults />
             </div>
 
             {/* ── Info Footer ── */}

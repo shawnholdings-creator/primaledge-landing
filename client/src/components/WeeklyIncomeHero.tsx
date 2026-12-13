@@ -9,6 +9,7 @@ import { Link } from "wouter";
 import Navbar from "./Navbar";
 import BacktestSignalLog from "./BacktestSignalLog";
 import BacktestResultsTable from "./BacktestResultsTable";
+import TwoWeekTradeResults from "./TwoWeekTradeResults";
 import { useLoginModal } from "../contexts/LoginModalContext";
 
 /* ─── Trade History Gist URL ────────────────────────────────── */
@@ -442,6 +443,11 @@ export default function WeeklyIncomeHero() {
             <BacktestResultsTable isMember={false} />
           </section>
         )}
+
+        {/* ─── Real signals, last 2 weeks — "if you took every trade" ──── */}
+        <section style={{ ...sectionGap, animation: 'wih-fadeUp 0.7s ease-out 0.2s both' }}>
+          <TwoWeekTradeResults />
+        </section>
 
         {/* ─── Who It's For — redesigned CTA cards ──────── */}
         <section style={{ textAlign: 'center', animation: 'wih-fadeUp 0.7s ease-out 0.15s both' }}>
