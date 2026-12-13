@@ -6,6 +6,7 @@
    ============================================================ */
 
 import { useEffect, useMemo, useState } from "react";
+import { fetchHistory, usd0, fmtSince, type HistoryResponse } from "../data/historicalTrades";
 
 type Trade = {
   id: string;
@@ -84,6 +85,13 @@ export default function TwoWeekTradeResults() {
   const [data, setData] = useState<TrackRecord | null>(null);
   const [error, setError] = useState(false);
   const [prices, setPrices] = useState<Record<string, number>>({});
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchHistory().then((h) => { if (!cancelled) setHistory(h); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -139,13 +147,34 @@ export default function TwoWeekTradeResults() {
       className="@container w-full rounded-xl border border-white/10 bg-[#111] overflow-hidden text-left"
     >
       <div className="px-4 sm:px-6 pt-5 pb-4 border-b border-white/5">
-        <p className="text-xs font-mono uppercase tracking-widest text-green-400/80">Real Signals · Last 2 Weeks</p>
+        <p className="text-xs font-mono uppercase tracking-widest text-green-400/80">Real Signals · Track Record</p>
         <h3 className="text-white font-bold text-lg sm:text-xl mt-1">If you had taken every trade we sent</h3>
         <p className="text-gray-400 text-xs sm:text-sm mt-1">
-          Every Weekly Income Dashboard signal from the last 14 days, taken as sent and held to expiration.
+          Every Weekly Income Dashboard signal, taken as sent and held to expiration.
           High-conviction setups (A/B, score 75+) use 2 contracts; others (C) use 1.
         </p>
       </div>
+      {history?.summary && (
+        <div data-testid="since-launch-summary" className="border-b border-white/5 bg-green-500/[0.03]">
+          <p className="px-4 sm:px-6 pt-4 text-xs font-mono uppercase tracking-widest text-green-400/80 m-0">
+            Since launch · {fmtSince(history.since)}
+          </p>
+          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-px">
+            {[
+              { label: "Avg / Week", value: usd0(history.summary.avg_per_week), up: history.summary.avg_per_week >= 0 },
+              { label: "Avg / Month", value: usd0(history.summary.avg_per_month), up: history.summary.avg_per_month >= 0 },
+              { label: "Total", value: usd0(history.summary.total_pnl), up: history.summary.total_pnl >= 0, sub: `${history.summary.closed} closed trades` },
+              { label: "Win Rate", value: `${Math.round(history.summary.win_rate)}%`, up: null, sub: `${history.summary.wins}W / ${history.summary.losses}L` },
+            ].map((s) => (
+              <div key={s.label} className="px-4 sm:px-6 py-3">
+                <p className="text-xs uppercase tracking-wider text-gray-500 font-mono m-0">{s.label}</p>
+                <p className={`text-2xl sm:text-3xl font-black m-0 mt-1 tabular-nums ${s.up === null ? "text-white" : s.up ? "text-green-400" : "text-red-400"}`}>{s.value}</p>
+                {"sub" in s && s.sub ? <p className="text-xs text-gray-500 m-0 mt-0.5">{s.sub}</p> : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {children}
     </div>
   );
@@ -170,7 +199,10 @@ export default function TwoWeekTradeResults() {
 
   return shell(
     <>
-      {/* Summary */}
+      {/* Recent window */}
+      <p className="px-4 sm:px-6 pt-4 pb-1 text-xs font-mono uppercase tracking-widest text-gray-400 m-0">
+        Recent trades · last 14 days
+      </p>
       <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-px bg-white/5">
         <div className="bg-[#111] px-4 py-4">
           <p className="text-xs uppercase tracking-wider text-gray-500 font-mono">Closed P&amp;L</p>
