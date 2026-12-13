@@ -5,7 +5,7 @@
    ============================================================ */
 
 import { useEffect, useState } from "react";
-import { buildSampleTradesResponse } from "../data/sampleModeledTrades";
+import { fetchHistory, usd0, fmtSince, type HistTrade, type HistoryResponse } from "../data/historicalTrades";
 
 /* ─── Types ─────────────────────────────────────────────────── */
 interface ModeledTrade {
@@ -48,33 +48,72 @@ interface TradesResponse {
 }
 
 /* ─── Data Fetching Hook ────────────────────────────────────── */
-// Falls back to clearly-labeled SAMPLE data while the live modeled-trade
-// database is unavailable or has no trades yet. Real data takes over
-// automatically as soon as /api/trades returns any trade.
+// While the live modeled-trade database is unavailable or empty, show the
+// REAL signal history at conviction sizing (A/B = 2 contracts, C = 1),
+// labeled "Historical". Live modeled data takes over automatically as soon
+// as /api/trades returns any trade.
 function hasRealTrades(d: TradesResponse | null) {
   return !!d && ((d.open?.length ?? 0) > 0 || (d.closed_14d?.length ?? 0) > 0 || (d.mtd?.count ?? 0) > 0);
+}
+
+function histToModeled(t: HistTrade): ModeledTrade {
+  const closedAt = t.status === "OPEN" ? null : `${t.expiration}T21:00:00Z`;
+  return {
+    id: t.id,
+    ticker: t.ticker,
+    side: t.side,
+    strike: t.strike,
+    expiration: t.expiration,
+    entry_credit: Math.round(t.credit_per_contract) / 100,
+    entry_stock_price: 0,
+    entry_dte: 0,
+    alerted_at: t.signaled_at,
+    status: t.status === "OPEN" ? "OPEN" : "CLOSED",
+    closed_at: closedAt,
+    exit_debit: null,
+    exit_reason: t.status === "OPEN" ? null : `Held to expiration · ${t.contracts}x`,
+    days_held: t.days_held,
+    gross_pnl: t.pnl,
+    fees: null,
+    net_pnl: t.pnl,
+    outcome: t.status === "OPEN" ? null : t.status,
+    tier: "standard",
+    is_spread: false,
+  };
+}
+
+function historyToTrades(h: HistoryResponse): TradesResponse {
+  const s = h.summary!;
+  return {
+    open: h.open.map(histToModeled),
+    closed_14d: h.recent_closed.map(histToModeled),
+    mtd: { net_pnl: s.total_pnl, wins: s.wins, losses: s.losses, flats: 0, count: s.closed, win_rate: s.win_rate },
+    data_health: { last_evaluated: h.generated_at, issues: [] },
+  };
 }
 
 function useTradesAPI() {
   const [data, setData] = useState<TradesResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isSample, setIsSample] = useState(false);
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
 
   useEffect(() => {
+    const useHistory = () =>
+      fetchHistory().then((h) => {
+        if (h) { setHistory(h); setData(historyToTrades(h)); }
+        else setData(null);
+      });
     fetch("/api/trades")
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
-      .then((d: TradesResponse) => {
-        if (hasRealTrades(d)) { setData(d); setIsSample(false); }
-        else { setData(buildSampleTradesResponse() as TradesResponse); setIsSample(true); }
-      })
-      .catch(() => { setData(buildSampleTradesResponse() as TradesResponse); setIsSample(true); })
+      .then((d: TradesResponse) => (hasRealTrades(d) ? setData(d) : useHistory()))
+      .catch(() => useHistory())
       .finally(() => setLoading(false));
   }, []);
 
-  return { data, loading, error: false, isSample };
+  return { data, loading, error: !loading && !data, history };
 }
 
 /* ─── Helpers ───────────────────────────────────────────────── */
@@ -115,7 +154,9 @@ const outcomePillClass = (outcome: "WIN" | "LOSS" | "FLAT" | null) => {
 
 /* ─── Component ─────────────────────────────────────────────── */
 export default function BacktestSignalLog() {
-  const { data, loading, error, isSample } = useTradesAPI();
+  const { data, loading, error, history } = useTradesAPI();
+  const isHistorical = !!history;
+  const hs = history?.summary ?? null;
   const [sideFilter, setSideFilter] = useState<"all" | "puts" | "calls">(
     "all"
   );
@@ -167,26 +208,26 @@ export default function BacktestSignalLog() {
   );
 
   return (
-    <div data-testid="modeled-trades-dashboard" data-sample={isSample ? "true" : "false"} data-state={filteredOpen.some(t => t.status === 'DATA_REVIEW') ? 'data_review' : filteredOpen.length > 0 && filteredClosed.length > 0 ? 'mixed' : filteredOpen.length > 0 ? 'open' : filteredClosed.length > 0 ? 'closed' : 'empty'}>
+    <div data-testid="modeled-trades-dashboard" data-historical={isHistorical ? "true" : "false"} data-state={filteredOpen.some(t => t.status === 'DATA_REVIEW') ? 'data_review' : filteredOpen.length > 0 && filteredClosed.length > 0 ? 'mixed' : filteredOpen.length > 0 ? 'open' : filteredClosed.length > 0 ? 'closed' : 'empty'}>
       {/* ─── Header ──────────────────────────────────────────── */}
       <div className="rounded-t-xl border border-white/10 bg-white/[0.03] px-4 py-3">
         <div className="flex items-center gap-2 mb-1 flex-wrap">
           <span className="inline-block w-2 h-2 rounded-full bg-[#00e5a0] animate-pulse" />
           <p className="text-xs font-mono text-green-400/70 uppercase tracking-widest m-0">
-            Modeled Trade Results
+            {isHistorical ? "Signal History" : "Modeled Trade Results"}
           </p>
-          {isSample && (
+          {isHistorical && (
             <span
-              data-testid="sample-badge"
-              className="text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#f0b429]/15 text-[#f0b429] border border-[#f0b429]/30"
+              data-testid="historical-badge"
+              className="text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#00e5a0]/10 text-[#00e5a0] border border-[#00e5a0]/30"
             >
-              Sample Data
+              Since {fmtSince(history!.since)}
             </span>
           )}
         </div>
         <p className="text-xs text-white/40 m-0">
-          {isSample
-            ? "Illustrative sample shown until live modeled trades are recorded. Not actual results."
+          {isHistorical
+            ? "Every signal sent since launch, held to expiration. High-conviction setups (A/B, score 75+) sized at 2 contracts; others (C) at 1."
             : "Rule-based simulated entries and exits using public market data. Not broker executions."}
         </p>
       </div>
@@ -200,7 +241,13 @@ export default function BacktestSignalLog() {
 
       {/* ─── Stats Banner ────────────────────────────────────── */}
       <div className="border-x border-white/10 grid grid-cols-3">
-        {[
+        {(isHistorical && hs
+          ? [
+              { label: "Avg / Week", value: usd0(hs.avg_per_week), color: hs.avg_per_week >= 0 ? "text-green-400" : "text-red-400" },
+              { label: "Avg / Month", value: usd0(hs.avg_per_month), color: hs.avg_per_month >= 0 ? "text-green-400" : "text-red-400" },
+              { label: "Win Rate", value: `${hs.win_rate.toFixed(0)}%`, color: "text-white" },
+            ]
+          : [
           {
             label: "Net P&L (MTD)",
             value: fmtCurrency(mtd.net_pnl),
@@ -216,7 +263,7 @@ export default function BacktestSignalLog() {
             value: String(mtd.count),
             color: "text-white",
           },
-        ].map((s, i) => (
+        ]).map((s, i) => (
           <div
             key={i}
             className={`flex flex-col items-center justify-center py-3 px-2 border-b border-white/10 text-center ${
@@ -288,7 +335,7 @@ export default function BacktestSignalLog() {
       {/* ─── Closed — Last 14 Days ───────────────────────────── */}
       <div className="border border-white/10 border-t-0 rounded-b-xl overflow-hidden mb-4">
         <p className="text-xs font-mono text-green-400/70 uppercase tracking-widest px-4 pt-3 pb-1 m-0">
-          Closed — Last 14 Days
+          {isHistorical ? `Most Recent ${closed_14d.length} Closed` : "Closed — Last 14 Days"}
         </p>
 
         {filteredClosed.length === 0 ? (
@@ -453,7 +500,7 @@ export default function BacktestSignalLog() {
             className="text-sm font-black text-white m-0"
             style={{ fontFamily: "'Space Grotesk', sans-serif" }}
           >
-            Month-to-Date:{" "}
+            {isHistorical ? "Since Launch:" : "Month-to-Date:"}{" "}
             <span
               className={mtd.net_pnl >= 0 ? "text-green-400" : "text-red-400"}
             >
@@ -461,6 +508,7 @@ export default function BacktestSignalLog() {
             </span>{" "}
             <span className="text-white/40 font-normal text-xs">
               | {mtd.wins} wins / {mtd.losses} losses | {mtd.count} trades
+              {isHistorical && hs ? ` | ${hs.weeks.toFixed(0)} weeks` : ""}
             </span>
           </p>
         </div>
@@ -468,7 +516,7 @@ export default function BacktestSignalLog() {
         {/* ─── Data Health ─────────────────────────────────────── */}
         <div className="border-t border-white/5 px-4 py-2 flex flex-wrap items-center gap-2">
           <p className="text-xs text-gray-600 m-0">
-            Last evaluated:{" "}
+            {isHistorical ? "Updated:" : "Last evaluated:"}{" "}
             {data_health.last_evaluated
               ? new Date(data_health.last_evaluated).toLocaleString()
               : "N/A"}
@@ -483,12 +531,9 @@ export default function BacktestSignalLog() {
 
         {/* ─── Disclosure ──────────────────────────────────────── */}
         <p className="text-xs text-gray-600 px-4 py-2 border-t border-white/5 m-0">
-          {isSample
-            ? "SAMPLE: figures above are illustrative only and are not actual or modeled results. Live modeled results replace this sample automatically once recorded. "
-            : ""}
-          Modeled results use public market data and rule-based simulated
-          entries and exits. They are not broker executions. Quotes may be
-          delayed or unavailable.
+          {isHistorical
+            ? "Hypothetical results from actual signals as sent, filled at the signal's quoted credit and held to expiration, before commissions. Losses assume an exit at no more than 2× the credit taken in. Averages span all weeks since launch, including losing weeks; individual weeks vary widely. Past results do not guarantee future performance. Educational only — not financial advice."
+            : "Modeled results use public market data and rule-based simulated entries and exits. They are not broker executions. Quotes may be delayed or unavailable."}
         </p>
       </div>
     </div>

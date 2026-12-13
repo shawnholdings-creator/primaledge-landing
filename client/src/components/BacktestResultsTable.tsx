@@ -1,5 +1,47 @@
 import { useState, useEffect, useCallback } from "react";
-import { buildSampleBacktestResponse } from "../data/sampleModeledTrades";
+import { fetchHistory, usd0, fmtSince, type HistoryResponse } from "../data/historicalTrades";
+
+/** Map real signal history (conviction-sized) into the backtest response shape. */
+function historyToBacktest(h: HistoryResponse): BacktestResponse {
+  return {
+    periods: h.periods.map((p) => ({
+      id: `hist-${p.period_start}`,
+      period_start: p.period_start,
+      period_end: p.period_end,
+      trade_count: p.trade_count,
+      wins: p.wins,
+      losses: p.losses,
+      win_rate: p.win_rate,
+      net_pnl: p.net_pnl,
+      avg_credit: p.avg_credit / 100,
+      avg_hold_days: p.avg_hold_days,
+      validation_state: "historical",
+      published_at: null,
+      strategy_version: "history",
+      trades: p.trades.map((t) => ({
+        ticker: t.ticker,
+        side: t.side,
+        strike: t.strike,
+        expiration: t.expiration,
+        entry_credit: t.credit_per_contract / 100,
+        net_pnl: t.pnl ?? 0,
+        outcome: t.status === "OPEN" ? null : t.status,
+        days_held: t.days_held ?? 0,
+        closed_at: `${t.expiration}T21:00:00Z`,
+        exit_reason: `Held to expiration · ${t.contracts}x`,
+      })),
+    })),
+    total: h.periods.length,
+    access: "public",
+    status: "populated",
+    screening_completed: true,
+    last_evaluated_at: h.generated_at,
+    last_successful_refresh_at: h.generated_at,
+    next_scheduled_review_at: null,
+    published_setup_count: h.summary?.closed ?? 0,
+    strategy_version: "history",
+  };
+}
 
 // ── Types ────────────────────────────────────────────────────
 interface BacktestPeriod {
@@ -72,7 +114,7 @@ function useBacktestPeriods(isAuthenticated: boolean) {
   const [data, setData] = useState<BacktestResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isSample, setIsSample] = useState(false);
+  const [history, setHistory] = useState<HistoryResponse | null>(null);
 
   const fetchPeriods = useCallback(async () => {
     try {
@@ -102,21 +144,20 @@ function useBacktestPeriods(isAuthenticated: boolean) {
       }
 
       const json: BacktestResponse = await resp.json();
-      // No completed periods yet → show clearly-labeled SAMPLE data.
-      // Real periods take over automatically once the backend publishes any.
+      // No completed periods yet → real signal history at conviction sizing.
+      // Live periods take over automatically once the backend publishes any.
       if (json.status === "no_completed_periods" && (json.periods?.length ?? 0) === 0) {
-        setData(buildSampleBacktestResponse() as unknown as BacktestResponse);
-        setIsSample(true);
+        const h = await fetchHistory();
+        if (h) { setData(historyToBacktest(h)); setHistory(h); }
+        else { setData(json); setHistory(null); }
       } else {
         setData(json);
-        setIsSample(false);
+        setHistory(null);
       }
     } catch (err: unknown) {
-      // Backend unavailable → SAMPLE data instead of an error card
-      setData(buildSampleBacktestResponse() as unknown as BacktestResponse);
-      setIsSample(true);
-      setError(null);
-      void err;
+      const h = await fetchHistory();
+      if (h) { setData(historyToBacktest(h)); setHistory(h); setError(null); }
+      else setError(err instanceof Error ? err.message : "Failed to load data");
     } finally {
       setLoading(false);
     }
@@ -143,7 +184,7 @@ function useBacktestPeriods(isAuthenticated: boolean) {
     state = "no_completed_periods";
   }
 
-  return { data, loading, error, state, refetch: fetchPeriods, isSample };
+  return { data, loading, error, state, refetch: fetchPeriods, history };
 }
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -162,8 +203,8 @@ function formatDateRange(start: string, end: string): string {
 }
 
 function formatCurrency(val: number): string {
-  const sign = val >= 0 ? "+" : "";
-  return `${sign}$${Math.abs(val).toFixed(2)}`;
+  const sign = val > 0 ? "+" : val < 0 ? "-" : "";
+  return `${sign}$${Math.abs(val).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatPct(val: number | null): string {
@@ -198,14 +239,15 @@ function formatScheduledTime(ts: string | null): string {
 
 // ── Status Badge ─────────────────────────────────────────────
 function StatusBadge({ period }: { period: BacktestPeriod }) {
-  if (period.validation_state === "sample") {
+  if (period.validation_state === "historical") {
+    const up = period.net_pnl >= 0;
     return (
       <span
         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium"
-        style={{ background: "rgba(240,180,41,0.15)", color: "#f0b429" }}
+        style={{ background: up ? "rgba(0,229,160,0.12)" : "rgba(239,68,68,0.12)", color: up ? "#00e5a0" : "#ef4444" }}
       >
-        <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#f0b429", display: "inline-block" }} />
-        Sample
+        <span style={{ width: 6, height: 6, borderRadius: "50%", background: up ? "#00e5a0" : "#ef4444", display: "inline-block" }} />
+        {up ? "Winning" : "Losing"}
       </span>
     );
   }
@@ -738,7 +780,8 @@ export default function BacktestResultsTable({
 }: {
   isMember?: boolean;
 }) {
-  const { data, loading, error, state, refetch, isSample } = useBacktestPeriods(isMember);
+  const { data, loading, error, state, refetch, history } = useBacktestPeriods(isMember);
+  const hs = history?.summary ?? null;
   const [expandedPeriods, setExpandedPeriods] = useState<Set<string>>(new Set());
 
   const togglePeriod = (key: string) => {
@@ -771,13 +814,13 @@ export default function BacktestResultsTable({
               <h3 className="text-white font-bold text-base m-0">
                 Biweekly Backtest Results
               </h3>
-              {isSample && (
+              {history && (
                 <span
-                  data-testid="sample-badge"
+                  data-testid="historical-badge"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-bold uppercase tracking-wider"
-                  style={{ background: "rgba(240,180,41,0.15)", color: "#f0b429", border: "1px solid rgba(240,180,41,0.3)" }}
+                  style={{ background: "rgba(0,229,160,0.1)", color: "#00e5a0", border: "1px solid rgba(0,229,160,0.3)" }}
                 >
-                  Sample Data
+                  Since {fmtSince(history.since)}
                 </span>
               )}
               {state === "stale" && (
@@ -790,8 +833,8 @@ export default function BacktestResultsTable({
               )}
             </div>
             <p className="text-xs text-gray-500 mt-1 m-0">
-              {isSample
-                ? "Illustrative sample shown until the first two-week period is completed. Not actual results."
+              {history
+                ? "Every signal since launch, grouped into two-week periods. A/B setups at 2 contracts, C setups at 1."
                 : <>Two-week modeled results history · Strategy {data?.strategy_version || "v1"}</>}
             </p>
           </div>
@@ -802,6 +845,26 @@ export default function BacktestResultsTable({
           )}
         </div>
       </div>
+
+      {/* ── Historical averages (conviction-sized) ── */}
+      {hs && (
+        <div data-testid="historical-summary" className="grid grid-cols-2 sm:grid-cols-4 border-b border-white/5">
+          {[
+            { label: "Avg / Week", value: usd0(hs.avg_per_week), up: hs.avg_per_week >= 0 },
+            { label: "Avg / Month", value: usd0(hs.avg_per_month), up: hs.avg_per_month >= 0 },
+            { label: "Total Since Launch", value: usd0(hs.total_pnl), up: hs.total_pnl >= 0 },
+            { label: "Win Rate", value: `${hs.win_rate.toFixed(0)}%`, sub: `${hs.wins}W / ${hs.losses}L`, up: null },
+          ].map((s, i) => (
+            <div key={s.label} className={`px-4 py-3 ${i % 2 === 0 ? "border-r border-white/5" : ""} ${i === 1 ? "sm:border-r" : ""} ${i < 2 ? "border-b sm:border-b-0 border-white/5" : ""}`}>
+              <p className="text-xs uppercase tracking-wider text-gray-500 font-mono m-0">{s.label}</p>
+              <p className={`text-lg sm:text-xl font-black m-0 mt-1 tabular-nums ${s.up === null ? "text-white" : s.up ? "text-green-400" : "text-red-400"}`}>
+                {s.value}
+                {"sub" in s && s.sub ? <span className="text-xs font-normal text-gray-500 ml-1.5">{s.sub}</span> : null}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* ── Loading ── */}
       {loading && (
@@ -926,10 +989,11 @@ export default function BacktestResultsTable({
       {/* ── Disclosure ── */}
       <div className="px-4 sm:px-6 py-3 border-t border-white/5">
         <p className="text-xs text-gray-600 m-0 leading-relaxed">
-          {isSample && (
-            <span className="font-bold" style={{ color: "#f0b429" }}>
-              SAMPLE: periods above are illustrative only and are not actual or modeled results.
-              Live results replace this sample automatically once the first period completes.{" "}
+          {history && (
+            <span>
+              Hypothetical results from actual signals as sent, filled at the signal&apos;s quoted credit
+              and held to expiration, before commissions; losses assume an exit at no more than 2× the
+              credit taken in. Averages include losing periods.{" "}
             </span>
           )}
           Historical modeled/backtest results are educational and illustrative only. They
