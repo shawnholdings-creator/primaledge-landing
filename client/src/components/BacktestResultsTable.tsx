@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { buildSampleBacktestResponse } from "../data/sampleModeledTrades";
 
 // ── Types ────────────────────────────────────────────────────
 interface BacktestPeriod {
@@ -71,6 +72,7 @@ function useBacktestPeriods(isAuthenticated: boolean) {
   const [data, setData] = useState<BacktestResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isSample, setIsSample] = useState(false);
 
   const fetchPeriods = useCallback(async () => {
     try {
@@ -100,9 +102,21 @@ function useBacktestPeriods(isAuthenticated: boolean) {
       }
 
       const json: BacktestResponse = await resp.json();
-      setData(json);
+      // No completed periods yet → show clearly-labeled SAMPLE data.
+      // Real periods take over automatically once the backend publishes any.
+      if (json.status === "no_completed_periods" && (json.periods?.length ?? 0) === 0) {
+        setData(buildSampleBacktestResponse() as unknown as BacktestResponse);
+        setIsSample(true);
+      } else {
+        setData(json);
+        setIsSample(false);
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load data");
+      // Backend unavailable → SAMPLE data instead of an error card
+      setData(buildSampleBacktestResponse() as unknown as BacktestResponse);
+      setIsSample(true);
+      setError(null);
+      void err;
     } finally {
       setLoading(false);
     }
@@ -129,7 +143,7 @@ function useBacktestPeriods(isAuthenticated: boolean) {
     state = "no_completed_periods";
   }
 
-  return { data, loading, error, state, refetch: fetchPeriods };
+  return { data, loading, error, state, refetch: fetchPeriods, isSample };
 }
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -184,6 +198,17 @@ function formatScheduledTime(ts: string | null): string {
 
 // ── Status Badge ─────────────────────────────────────────────
 function StatusBadge({ period }: { period: BacktestPeriod }) {
+  if (period.validation_state === "sample") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium"
+        style={{ background: "rgba(240,180,41,0.15)", color: "#f0b429" }}
+      >
+        <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#f0b429", display: "inline-block" }} />
+        Sample
+      </span>
+    );
+  }
   if (period.validation_state === "no_trades") {
     return (
       <span
@@ -713,7 +738,7 @@ export default function BacktestResultsTable({
 }: {
   isMember?: boolean;
 }) {
-  const { data, loading, error, state, refetch } = useBacktestPeriods(isMember);
+  const { data, loading, error, state, refetch, isSample } = useBacktestPeriods(isMember);
   const [expandedPeriods, setExpandedPeriods] = useState<Set<string>>(new Set());
 
   const togglePeriod = (key: string) => {
@@ -746,6 +771,15 @@ export default function BacktestResultsTable({
               <h3 className="text-white font-bold text-base m-0">
                 Biweekly Backtest Results
               </h3>
+              {isSample && (
+                <span
+                  data-testid="sample-badge"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-bold uppercase tracking-wider"
+                  style={{ background: "rgba(240,180,41,0.15)", color: "#f0b429", border: "1px solid rgba(240,180,41,0.3)" }}
+                >
+                  Sample Data
+                </span>
+              )}
               {state === "stale" && (
                 <span
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs"
@@ -756,7 +790,9 @@ export default function BacktestResultsTable({
               )}
             </div>
             <p className="text-xs text-gray-500 mt-1 m-0">
-              Two-week modeled results history · Strategy {data?.strategy_version || "v1"}
+              {isSample
+                ? "Illustrative sample shown until the first two-week period is completed. Not actual results."
+                : <>Two-week modeled results history · Strategy {data?.strategy_version || "v1"}</>}
             </p>
           </div>
           {data?.last_evaluated_at && (
@@ -890,6 +926,12 @@ export default function BacktestResultsTable({
       {/* ── Disclosure ── */}
       <div className="px-4 sm:px-6 py-3 border-t border-white/5">
         <p className="text-xs text-gray-600 m-0 leading-relaxed">
+          {isSample && (
+            <span className="font-bold" style={{ color: "#f0b429" }}>
+              SAMPLE: periods above are illustrative only and are not actual or modeled results.
+              Live results replace this sample automatically once the first period completes.{" "}
+            </span>
+          )}
           Historical modeled/backtest results are educational and illustrative only. They
           do not guarantee future results and are not broker executions or personalized
           investment advice. Each period aggregates modeled trades closed within the

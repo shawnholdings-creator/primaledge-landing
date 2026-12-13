@@ -5,6 +5,7 @@
    ============================================================ */
 
 import { useEffect, useState } from "react";
+import { buildSampleTradesResponse } from "../data/sampleModeledTrades";
 
 /* ─── Types ─────────────────────────────────────────────────── */
 interface ModeledTrade {
@@ -47,10 +48,17 @@ interface TradesResponse {
 }
 
 /* ─── Data Fetching Hook ────────────────────────────────────── */
+// Falls back to clearly-labeled SAMPLE data while the live modeled-trade
+// database is unavailable or has no trades yet. Real data takes over
+// automatically as soon as /api/trades returns any trade.
+function hasRealTrades(d: TradesResponse | null) {
+  return !!d && ((d.open?.length ?? 0) > 0 || (d.closed_14d?.length ?? 0) > 0 || (d.mtd?.count ?? 0) > 0);
+}
+
 function useTradesAPI() {
   const [data, setData] = useState<TradesResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [isSample, setIsSample] = useState(false);
 
   useEffect(() => {
     fetch("/api/trades")
@@ -58,12 +66,15 @@ function useTradesAPI() {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
-      .then((d: TradesResponse) => setData(d))
-      .catch(() => setError(true))
+      .then((d: TradesResponse) => {
+        if (hasRealTrades(d)) { setData(d); setIsSample(false); }
+        else { setData(buildSampleTradesResponse() as TradesResponse); setIsSample(true); }
+      })
+      .catch(() => { setData(buildSampleTradesResponse() as TradesResponse); setIsSample(true); })
       .finally(() => setLoading(false));
   }, []);
 
-  return { data, loading, error };
+  return { data, loading, error: false, isSample };
 }
 
 /* ─── Helpers ───────────────────────────────────────────────── */
@@ -104,7 +115,7 @@ const outcomePillClass = (outcome: "WIN" | "LOSS" | "FLAT" | null) => {
 
 /* ─── Component ─────────────────────────────────────────────── */
 export default function BacktestSignalLog() {
-  const { data, loading, error } = useTradesAPI();
+  const { data, loading, error, isSample } = useTradesAPI();
   const [sideFilter, setSideFilter] = useState<"all" | "puts" | "calls">(
     "all"
   );
@@ -156,18 +167,27 @@ export default function BacktestSignalLog() {
   );
 
   return (
-    <div data-testid="modeled-trades-dashboard" data-state={filteredOpen.some(t => t.status === 'DATA_REVIEW') ? 'data_review' : filteredOpen.length > 0 && filteredClosed.length > 0 ? 'mixed' : filteredOpen.length > 0 ? 'open' : filteredClosed.length > 0 ? 'closed' : 'empty'}>
+    <div data-testid="modeled-trades-dashboard" data-sample={isSample ? "true" : "false"} data-state={filteredOpen.some(t => t.status === 'DATA_REVIEW') ? 'data_review' : filteredOpen.length > 0 && filteredClosed.length > 0 ? 'mixed' : filteredOpen.length > 0 ? 'open' : filteredClosed.length > 0 ? 'closed' : 'empty'}>
       {/* ─── Header ──────────────────────────────────────────── */}
       <div className="rounded-t-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-1 flex-wrap">
           <span className="inline-block w-2 h-2 rounded-full bg-[#00e5a0] animate-pulse" />
           <p className="text-xs font-mono text-green-400/70 uppercase tracking-widest m-0">
             Modeled Trade Results
           </p>
+          {isSample && (
+            <span
+              data-testid="sample-badge"
+              className="text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#f0b429]/15 text-[#f0b429] border border-[#f0b429]/30"
+            >
+              Sample Data
+            </span>
+          )}
         </div>
         <p className="text-xs text-white/40 m-0">
-          Rule-based simulated entries and exits using public market data. Not
-          broker executions.
+          {isSample
+            ? "Illustrative sample shown until live modeled trades are recorded. Not actual results."
+            : "Rule-based simulated entries and exits using public market data. Not broker executions."}
         </p>
       </div>
 
@@ -463,6 +483,9 @@ export default function BacktestSignalLog() {
 
         {/* ─── Disclosure ──────────────────────────────────────── */}
         <p className="text-xs text-gray-600 px-4 py-2 border-t border-white/5 m-0">
+          {isSample
+            ? "SAMPLE: figures above are illustrative only and are not actual or modeled results. Live modeled results replace this sample automatically once recorded. "
+            : ""}
           Modeled results use public market data and rule-based simulated
           entries and exits. They are not broker executions. Quotes may be
           delayed or unavailable.
