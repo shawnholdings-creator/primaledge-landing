@@ -55,6 +55,20 @@ const fmtDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString("en-US", {
     month: "short", day: "numeric", timeZone: "America/New_York",
   });
+const fmtTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }) + " ET";
+const px = (n: number | null) => (n == null ? "—" : `$${n.toFixed(2)}`);
+
+/** "Stock $630.09 → $687.34 at exp" — lets visitors verify on any chart */
+function StockPath({ t }: { t: Trade }) {
+  if (t.stock_price_at_signal == null) return null;
+  return (
+    <span className="text-xs text-gray-500 whitespace-nowrap">
+      Stock {px(t.stock_price_at_signal)}
+      {t.closing_price != null ? <> → {px(t.closing_price)} at exp</> : " at entry"}
+    </span>
+  );
+}
 
 /** Mirrors the resolver: keep the credit if the level holds, else credit minus
  *  the amount through the level, with losses capped at 2x the credit. */
@@ -246,9 +260,15 @@ export default function TwoWeekTradeResults() {
               const pnl = t.pnl ?? live?.total ?? null;
               return (
                 <tr key={t.id} className={i % 2 === 0 ? "bg-white/[0.02]" : ""}>
-                  <td className="px-3 py-2.5 text-gray-400 whitespace-nowrap">{fmtDate(t.signaled_at)} → {fmtDate(t.expiration)}</td>
+                  <td className="px-3 py-2.5 text-gray-400 whitespace-nowrap">
+                    {fmtDate(t.signaled_at)} → {fmtDate(t.expiration)}
+                    <div className="text-xs text-gray-500">sent {fmtTime(t.signaled_at)}</div>
+                  </td>
                   <td className="px-3 py-2.5 font-bold text-white">{t.ticker}</td>
-                  <td className="px-3 py-2.5 text-gray-300 whitespace-nowrap">${t.strike} {t.side === "PUT" ? "Put" : "Call"}</td>
+                  <td className="px-3 py-2.5 text-gray-300 whitespace-nowrap">
+                    ${t.strike} {t.side === "PUT" ? "Put" : "Call"}
+                    <div><StockPath t={t} /></div>
+                  </td>
                   <td className="px-3 py-2.5 whitespace-nowrap"><span className={`px-1.5 py-0.5 rounded text-xs font-bold ${gradeStyle[t.grade]}`}>{t.grade}{t.score != null ? ` · ${t.score}` : ""}</span></td>
                   <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums">{t.contracts}</td>
                   <td className="px-3 py-2.5 text-right text-green-400/90 tabular-nums">{usd(t.credit_total)}</td>
@@ -282,10 +302,11 @@ export default function TwoWeekTradeResults() {
               </div>
               <div className="flex items-center justify-between gap-2 mt-1.5">
                 <span className="text-xs text-gray-500">
-                  {fmtDate(t.signaled_at)} → {fmtDate(t.expiration)} · {t.contracts}x · {usd(t.credit_total)} credit
+                  {fmtDate(t.signaled_at)} {fmtTime(t.signaled_at)} → {fmtDate(t.expiration)} · {t.contracts}x · {usd(t.credit_total)} credit
                 </span>
                 <StatusPill t={t} live={live} />
               </div>
+              <div className="mt-1"><StockPath t={t} /></div>
             </li>
           );
         })}
@@ -293,6 +314,8 @@ export default function TwoWeekTradeResults() {
 
       <p className="px-4 sm:px-6 py-3 text-xs text-gray-500 border-t border-white/5 leading-relaxed">
         *Open trades show an estimate if the trade ended at today's price; final results are set at expiration.
+        Only signals sent during market hours (9:30 AM–4:00 PM ET on trading days) are counted. Stock prices
+        shown are the price when the signal was sent and the official close on expiration day.
         Hypothetical results based on signals as sent, filled at the signal's quoted credit, before commissions.
         Losses assume an exit at no more than 2× the credit taken in. Updated {fmtDate(data.generated_at)}.
         Past results do not guarantee future performance. Educational only — not financial advice.

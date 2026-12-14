@@ -22,6 +22,29 @@ export const HIGH_CONVICTION_SCORE = 75;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
+/* ── Tradability rule ────────────────────────────────────────────
+   A signal only counts if a member could actually have entered it at the
+   quoted price: sent on an NYSE trading day between 9:30 and 16:00 ET.
+   (Excludes e.g. manual weekend runs and post-close summary scans.)
+   Applied to wins and losses alike. */
+const NYSE_HOLIDAYS = new Set([
+  "2025-01-01", "2025-01-20", "2025-02-17", "2025-04-18", "2025-05-26", "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2025-12-25",
+  "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+  "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+]);
+const ET_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hour12: false, weekday: "short",
+});
+export function isTradableSignal(iso) {
+  const p = Object.fromEntries(ET_FMT.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  const date = `${p.year}-${p.month}-${p.day}`;
+  const mins = (Number(p.hour) % 24) * 60 + Number(p.minute);
+  if (p.weekday === "Sat" || p.weekday === "Sun") return false;
+  if (NYSE_HOLIDAYS.has(date)) return false;
+  return mins >= 570 && mins <= 960; // 9:30–16:00 ET
+}
+
 export function convictionFor(score) {
   const s = Number(score) || 0;
   const grade = s >= 85 ? "A" : s >= 75 ? "B" : s >= 65 ? "C" : "D";
@@ -31,7 +54,7 @@ export function convictionFor(score) {
 export function buildTrackRecord(history, now = new Date()) {
   const cutoff = new Date(now.getTime() - WINDOW_DAYS * 864e5);
   const rows = (Array.isArray(history) ? history : [])
-    .filter((r) => r && r.cohort === "production" && r.timestamp_utc)
+    .filter((r) => r && r.cohort === "production" && r.timestamp_utc && isTradableSignal(r.timestamp_utc))
     .filter((r) => new Date(r.timestamp_utc) >= cutoff)
     .sort((a, b) => a.timestamp_utc.localeCompare(b.timestamp_utc));
 
@@ -124,7 +147,7 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 
 export function buildHistory(history, now = new Date()) {
   const rows = (Array.isArray(history) ? history : [])
-    .filter((r) => r && r.cohort === "production" && r.timestamp_utc)
+    .filter((r) => r && r.cohort === "production" && r.timestamp_utc && isTradableSignal(r.timestamp_utc))
     .sort((a, b) => a.timestamp_utc.localeCompare(b.timestamp_utc));
 
   const seen = new Set();
@@ -152,6 +175,8 @@ export function buildHistory(history, now = new Date()) {
       status: resolved ? r.outcome : "OPEN",
       pnl: resolved ? round2(pnlPer * contracts) : null,
       days_held: resolved ? r.days_held ?? null : null,
+      stock_price_at_signal: r.stock_price != null ? Number(r.stock_price) : null,
+      closing_price: resolved && r.closing_price != null ? Number(r.closing_price) : null,
     });
   }
   if (trades.length === 0) {
