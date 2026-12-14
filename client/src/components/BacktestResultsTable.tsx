@@ -144,20 +144,12 @@ function useBacktestPeriods(isAuthenticated: boolean) {
       }
 
       const json: BacktestResponse = await resp.json();
-      // No completed periods yet → real signal history at conviction sizing.
-      // Live periods take over automatically once the backend publishes any.
-      if (json.status === "no_completed_periods" && (json.periods?.length ?? 0) === 0) {
-        const h = await fetchHistory();
-        if (h) { setData(historyToBacktest(h)); setHistory(h); }
-        else { setData(json); setHistory(null); }
-      } else {
-        setData(json);
-        setHistory(null);
-      }
+      // Period dollar totals from the signal history were removed after the
+      // 2026-12-13 audit (unverified stop-loss assumption). Show live data only.
+      setData(json);
+      setHistory(null);
     } catch (err: unknown) {
-      const h = await fetchHistory();
-      if (h) { setData(historyToBacktest(h)); setHistory(h); setError(null); }
-      else setError(err instanceof Error ? err.message : "Failed to load data");
+      setError(err instanceof Error ? err.message : "Failed to load data");
     } finally {
       setLoading(false);
     }

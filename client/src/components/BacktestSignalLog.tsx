@@ -5,7 +5,7 @@
    ============================================================ */
 
 import { useEffect, useState } from "react";
-import { fetchHistory, usd0, fmtSince, type HistTrade, type HistoryResponse } from "../data/historicalTrades";
+import { fetchHistory, fmtSince, type HistTrade, type HistoryResponse } from "../data/historicalTrades";
 
 /* ─── Types ─────────────────────────────────────────────────── */
 interface ModeledTrade {
@@ -73,9 +73,9 @@ function histToModeled(t: HistTrade): ModeledTrade {
     exit_debit: null,
     exit_reason: t.status === "OPEN" ? null : `Held to expiration · ${t.contracts}x`,
     days_held: t.days_held,
-    gross_pnl: t.pnl,
+    gross_pnl: t.held_pnl,
     fees: null,
-    net_pnl: t.pnl,
+    net_pnl: t.held_pnl,
     outcome: t.status === "OPEN" ? null : t.status,
     tier: "standard",
     is_spread: false,
@@ -227,7 +227,7 @@ export default function BacktestSignalLog() {
         </div>
         <p className="text-xs text-white/40 m-0">
           {isHistorical
-            ? "Every signal sent since launch, held to expiration. High-conviction setups (A/B, score 75+) sized at 2 contracts; others (C) at 1."
+            ? "Every signal sent during market hours since launch, shown held to expiration. High-conviction setups (A/B, score 75+) at 2 contracts; others (C) at 1."
             : "Rule-based simulated entries and exits using public market data. Not broker executions."}
         </p>
       </div>
@@ -243,9 +243,9 @@ export default function BacktestSignalLog() {
       <div className="border-x border-white/10 grid grid-cols-3">
         {(isHistorical && hs
           ? [
-              { label: "Avg / Week", value: usd0(hs.avg_per_week), color: hs.avg_per_week >= 0 ? "text-green-400" : "text-red-400" },
-              { label: "Avg / Month", value: usd0(hs.avg_per_month), color: hs.avg_per_month >= 0 ? "text-green-400" : "text-red-400" },
-              { label: "Win Rate", value: `${hs.win_rate.toFixed(0)}%`, color: "text-white" },
+              { label: "Trades", value: String(hs.closed), color: "text-white" },
+              { label: "Kept at Exp.", value: String(hs.wins), color: "text-white" },
+              { label: "Lost at Exp.", value: String(hs.losses), color: "text-white" },
             ]
           : [
           {
@@ -495,12 +495,13 @@ export default function BacktestSignalLog() {
         )}
 
         {/* ─── Monthly Footer ──────────────────────────────────── */}
+        {!isHistorical && (
         <div className="border-t border-white/10 bg-white/[0.03] px-4 py-3">
           <p
             className="text-sm font-black text-white m-0"
             style={{ fontFamily: "'Space Grotesk', sans-serif" }}
           >
-            {isHistorical ? "Since Launch:" : "Month-to-Date:"}{" "}
+            Month-to-Date:{" "}
             <span
               className={mtd.net_pnl >= 0 ? "text-green-400" : "text-red-400"}
             >
@@ -508,10 +509,10 @@ export default function BacktestSignalLog() {
             </span>{" "}
             <span className="text-white/40 font-normal text-xs">
               | {mtd.wins} wins / {mtd.losses} losses | {mtd.count} trades
-              {isHistorical && hs ? ` | ${hs.weeks.toFixed(0)} weeks` : ""}
             </span>
           </p>
         </div>
+        )}
 
         {/* ─── Data Health ─────────────────────────────────────── */}
         <div className="border-t border-white/5 px-4 py-2 flex flex-wrap items-center gap-2">
@@ -532,7 +533,7 @@ export default function BacktestSignalLog() {
         {/* ─── Disclosure ──────────────────────────────────────── */}
         <p className="text-xs text-gray-600 px-4 py-2 border-t border-white/5 m-0">
           {isHistorical
-            ? "Hypothetical results from actual signals as sent, filled at the signal's quoted credit and held to expiration, before commissions. Losses assume an exit at no more than 2× the credit taken in. Averages span all weeks since launch, including losing weeks; individual weeks vary widely. Past results do not guarantee future performance. Educational only — not financial advice."
+            ? "Every signal sent since launch during market hours. Net P&L is held to expiration: the credit taken in minus how far the stock finished past the strike at the official expiration close; no early exit is assumed. Credits are the signal's quoted price; actual fills may differ. Before commissions. Past results do not guarantee future performance. Educational only — not financial advice."
             : "Modeled results use public market data and rule-based simulated entries and exits. They are not broker executions. Quotes may be delayed or unavailable."}
         </p>
       </div>

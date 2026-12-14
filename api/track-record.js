@@ -51,6 +51,17 @@ export function convictionFor(score) {
   return { grade, contracts: s >= HIGH_CONVICTION_SCORE ? 2 : 1 };
 }
 
+/** P&L if the position was truly held to expiration, from the official close.
+ *  Fully verifiable: credit minus the amount the stock finished past the strike. */
+export function heldToExpirationPnl(r, contracts) {
+  if (r.closing_price == null) return null;
+  const close = Number(r.closing_price);
+  const strike = Number(r.strike);
+  const side = String(r.side || "put").toLowerCase();
+  const through = Math.max(0, side === "put" ? strike - close : close - strike);
+  return round2((Number(r.credit) * 100 - through * 100) * contracts);
+}
+
 export function buildTrackRecord(history, now = new Date()) {
   const cutoff = new Date(now.getTime() - WINDOW_DAYS * 864e5);
   const rows = (Array.isArray(history) ? history : [])
@@ -85,6 +96,10 @@ export function buildTrackRecord(history, now = new Date()) {
       status: resolved ? r.outcome : "OPEN",
       pnl_per_contract: resolved ? round2(pnlPer) : null,
       pnl: resolved ? round2(pnlPer * contracts) : null,
+      // Verifiable: official expiration close vs strike, no exit assumption
+      held_pnl: resolved ? heldToExpirationPnl(r, contracts) : null,
+      // Scanner resolver figure: assumes losers were exited at 2x credit (unverified)
+      stop_pnl: resolved ? round2(pnlPer * contracts) : null,
       closing_price: resolved && r.closing_price != null ? Number(r.closing_price) : null,
       days_held: resolved ? r.days_held ?? null : null,
     });
@@ -174,6 +189,10 @@ export function buildHistory(history, now = new Date()) {
       credit_total: round2(credit * 100 * contracts),
       status: resolved ? r.outcome : "OPEN",
       pnl: resolved ? round2(pnlPer * contracts) : null,
+      // Verifiable: official expiration close vs strike, no exit assumption
+      held_pnl: resolved ? heldToExpirationPnl(r, contracts) : null,
+      // Scanner resolver figure: assumes losers were exited at 2x credit (unverified)
+      stop_pnl: resolved ? round2(pnlPer * contracts) : null,
       days_held: resolved ? r.days_held ?? null : null,
       stock_price_at_signal: r.stock_price != null ? Number(r.stock_price) : null,
       closing_price: resolved && r.closing_price != null ? Number(r.closing_price) : null,

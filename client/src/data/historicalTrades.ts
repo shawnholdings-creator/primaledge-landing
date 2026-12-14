@@ -20,7 +20,11 @@ export interface HistTrade {
   credit_total: number;
   status: "WIN" | "LOSS" | "OPEN";
   pnl: number | null;
+  /** Held to expiration from the official close — verifiable, no exit assumption */
+  held_pnl: number | null;
   days_held: number | null;
+  stock_price_at_signal: number | null;
+  closing_price: number | null;
 }
 
 export interface HistPeriod {
