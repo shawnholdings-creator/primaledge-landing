@@ -1,10 +1,13 @@
 /* ============================================================
-   historicalTrades.ts — real trade history at conviction sizing
-   Source: /api/track-record?view=history (trade history gist)
+   historicalTrades.ts — real signal history, scored with an APPROXIMATE
+   replay of the dashboard exit rules on daily stock prices.
+   Source: /api/track-record?view=history
    Sizing: A/B (score 75+) = 2 contracts, C = 1 contract.
-   Used by the modeled-trade sections ONLY while the live modeled-trade
-   database has no data. Consumers must label it "Historical".
+   Used by the Signal History log ONLY while the live modeled-trade
+   database has no data. Consumers must label results as estimates.
    ============================================================ */
+
+export type ExitReason = "PROFIT_TARGET" | "STOP_LOSS" | "PRE_ITM" | "FORCED_TIME_EXIT";
 
 export interface HistTrade {
   id: string;
@@ -13,50 +16,43 @@ export interface HistTrade {
   side: "PUT" | "CALL";
   strike: number;
   expiration: string;
+  stock_price_at_signal: number | null;
   score: number | null;
   grade: string;
   contracts: number;
   credit_per_contract: number;
   credit_total: number;
-  status: "WIN" | "LOSS" | "OPEN";
-  pnl: number | null;
-  /** Held to expiration from the official close — verifiable, no exit assumption */
+  status: "WIN" | "LOSS" | "FLAT" | "OPEN" | "NO_DATA";
+  exit_reason: ExitReason | null;
+  exit_date: string | null;
+  exit_price: number | null;
+  /** Estimated P&L from the exit-rule replay (sized) */
+  model_pnl: number | null;
+  /** Reference: held to expiration from the official close */
   held_pnl: number | null;
-  days_held: number | null;
-  stock_price_at_signal: number | null;
   closing_price: number | null;
 }
 
-export interface HistPeriod {
-  period_start: string;
-  period_end: string;
-  trade_count: number;
-  contracts: number;
+export interface HistSummary {
+  signals: number;
+  closed: number;
+  open: number;
+  no_data: number;
   wins: number;
   losses: number;
-  win_rate: number;
-  net_pnl: number;
-  avg_credit: number;
-  avg_hold_days: number;
-  trades: HistTrade[];
+  profit_targets: number;
+  stop_losses: number;
+  pre_itm: number;
+  time_exits: number;
+  contracts: number;
+  model_total: number;
 }
 
 export interface HistoryResponse {
   since: string | null;
   generated_at: string;
-  summary: {
-    closed: number;
-    wins: number;
-    losses: number;
-    win_rate: number;
-    total_pnl: number;
-    weeks: number;
-    avg_per_week: number;
-    avg_per_month: number;
-    winning_periods: number;
-    losing_periods: number;
-  } | null;
-  periods: HistPeriod[];
+  model?: { version: string; approximate: boolean; description: string };
+  summary: HistSummary | null;
   recent_closed: HistTrade[];
   open: HistTrade[];
 }
@@ -74,11 +70,18 @@ export function fetchHistory(): Promise<HistoryResponse | null> {
   return cache;
 }
 
-export const usd0 = (n: number, signed = true) => {
-  const s = `$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
-  if (!signed) return n < 0 ? `-${s}` : s;
-  return n > 0 ? `+${s}` : n < 0 ? `-${s}` : s;
+export const EXIT_LABEL: Record<ExitReason, string> = {
+  PROFIT_TARGET: "Profit target",
+  STOP_LOSS: "Stop loss",
+  PRE_ITM: "Near-strike exit",
+  FORCED_TIME_EXIT: "Time exit",
 };
 
 export const fmtSince = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" }) : "—";
+
+export const daysBetween = (fromIso: string, toYmd: string) => {
+  const from = new Date(new Date(fromIso).toLocaleDateString("en-CA", { timeZone: "America/New_York" }) + "T12:00:00Z");
+  const to = new Date(`${toYmd}T12:00:00Z`);
+  return Math.max(0, Math.round((to.getTime() - from.getTime()) / 864e5));
+};

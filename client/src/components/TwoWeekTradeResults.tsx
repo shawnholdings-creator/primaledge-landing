@@ -4,12 +4,13 @@
    during market hours only). Live prices for open trades: /api/prices.
    Sizing: A/B conviction (score 75+) = 2 contracts, C/D = 1 contract.
 
-   P&L shown is HELD TO EXPIRATION from the official expiration close —
-   fully verifiable on any chart. No averages or dollar totals are shown
-   until the scoring model is fixed (see track record audit 2026-12-13).
+   Results are ESTIMATES: the dashboard's exit rules (Trade Management:
+   profit target, stop loss, near-strike exit, time exit) replayed on daily
+   stock prices — see api/_exitModel.js. Labeled as an approximation.
    ============================================================ */
 
 import { useEffect, useMemo, useState } from "react";
+import { EXIT_LABEL, type ExitReason } from "../data/historicalTrades";
 
 type Trade = {
   id: string;
@@ -24,17 +25,18 @@ type Trade = {
   contracts: number;
   credit_per_contract: number;
   credit_total: number;
-  status: "WIN" | "LOSS" | "OPEN";
-  held_pnl: number | null;
+  status: "WIN" | "LOSS" | "FLAT" | "OPEN" | "NO_DATA";
+  exit_reason: ExitReason | null;
+  exit_date: string | null;
+  exit_price: number | null;
+  model_pnl: number | null;
   closing_price: number | null;
-  days_held: number | null;
 };
 
 type TrackRecord = {
   window_days: number;
-  window_start: string;
   generated_at: string;
-  summary: { signals: number; closed: number; open: number; wins: number; losses: number };
+  summary: { signals: number; open: number; profit_targets: number; stop_losses: number; pre_itm: number; time_exits: number };
   trades: Trade[];
 };
 
@@ -51,22 +53,16 @@ const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }) + " ET";
 const px = (n: number | null) => (n == null ? "—" : `$${n.toFixed(2)}`);
 
-/** "Stock $630.09 → $687.34 at exp" — lets visitors verify on any chart */
-function StockPath({ t }: { t: Trade }) {
-  if (t.stock_price_at_signal == null) return null;
+/** Entry stock price + exit (date, estimated option price) — checkable on any chart */
+function TradePath({ t }: { t: Trade }) {
   return (
-    <span className="text-xs text-gray-500 whitespace-nowrap">
-      Stock {px(t.stock_price_at_signal)}
-      {t.closing_price != null ? <> → {px(t.closing_price)} at exp</> : " at entry"}
+    <span className="text-xs text-gray-500">
+      {t.stock_price_at_signal != null && <>Stock {px(t.stock_price_at_signal)} at entry</>}
+      {t.exit_reason && t.exit_date && (
+        <> · {EXIT_LABEL[t.exit_reason].toLowerCase()} {fmtDate(t.exit_date)} at ≈{px(t.exit_price)}</>
+      )}
     </span>
   );
-}
-
-/** Same rule as closed trades: credit minus the amount the stock is past the strike (no cap). */
-function estimateIfEndedToday(t: Trade, price: number) {
-  const through = t.side === "PUT" ? Math.max(0, t.strike - price) : Math.max(0, price - t.strike);
-  const per = t.credit_per_contract - through * 100;
-  return { total: per * t.contracts, holding: through <= 0 };
 }
 
 const gradeStyle: Record<string, string> = {
@@ -76,13 +72,18 @@ const gradeStyle: Record<string, string> = {
   D: "bg-red-500/15 text-red-300",
 };
 
-function StatusPill({ t, live }: { t: Trade; live?: { holding: boolean } }) {
-  if (t.status === "WIN") return <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-green-500/15 text-green-400">WIN</span>;
-  if (t.status === "LOSS") return <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-red-500/15 text-red-400">LOSS</span>;
-  if (!live) return <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-white/10 text-white/60">OPEN</span>;
-  return live.holding
-    ? <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-green-500/10 text-green-300 whitespace-nowrap">ON TRACK</span>
-    : <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 whitespace-nowrap">AT RISK</span>;
+function ExitPill({ t, livePrice }: { t: Trade; livePrice?: number }) {
+  const base = "px-2 py-0.5 rounded-full text-xs font-bold whitespace-nowrap";
+  if (t.exit_reason === "PROFIT_TARGET") return <span className={`${base} bg-green-500/15 text-green-400`}>TARGET HIT</span>;
+  if (t.exit_reason === "STOP_LOSS") return <span className={`${base} bg-red-500/15 text-red-400`}>STOPPED OUT</span>;
+  if (t.exit_reason === "PRE_ITM") return <span className={`${base} bg-amber-500/15 text-amber-300`}>NEAR-STRIKE EXIT</span>;
+  if (t.exit_reason === "FORCED_TIME_EXIT") return <span className={`${base} bg-white/10 text-white/70`}>TIME EXIT</span>;
+  if (t.status === "NO_DATA") return <span className={`${base} bg-white/10 text-white/50`}>NO PRICE DATA</span>;
+  if (livePrice == null) return <span className={`${base} bg-white/10 text-white/60`}>OPEN</span>;
+  const holding = t.side === "PUT" ? livePrice > t.strike : livePrice < t.strike;
+  return holding
+    ? <span className={`${base} bg-green-500/10 text-green-300`}>OPEN · ON TRACK</span>
+    : <span className={`${base} bg-amber-500/15 text-amber-300`}>OPEN · AT RISK</span>;
 }
 
 export default function TwoWeekTradeResults() {
@@ -99,7 +100,7 @@ export default function TwoWeekTradeResults() {
     return () => { cancelled = true; };
   }, []);
 
-  // Live prices for open trades (refresh every 60s)
+  // Live prices for still-open trades (refresh every 60s)
   const openTickers = useMemo(
     () => Array.from(new Set((data?.trades ?? []).filter((t) => t.status === "OPEN").map((t) => t.ticker))),
     [data],
@@ -131,12 +132,20 @@ export default function TwoWeekTradeResults() {
       className="@container w-full rounded-xl border border-white/10 bg-[#111] overflow-hidden text-left"
     >
       <div className="px-4 sm:px-6 pt-5 pb-4 border-b border-white/5">
-        <p className="text-xs font-mono uppercase tracking-widest text-green-400/80">Real Signals · Last 2 Weeks</p>
-        <h3 className="text-white font-bold text-lg sm:text-xl mt-1">Every trade we sent, and how it finished</h3>
+        <div className="flex items-center gap-2 flex-wrap">
+          <p className="text-xs font-mono uppercase tracking-widest text-green-400/80 m-0">Real Signals · Last 2 Weeks</p>
+          <span
+            data-testid="estimate-badge"
+            className="text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#f0b429]/15 text-[#f0b429] border border-[#f0b429]/30"
+          >
+            Estimated exits
+          </span>
+        </div>
+        <h3 className="text-white font-bold text-lg sm:text-xl mt-1">Every trade we sent, managed by our exit rules</h3>
         <p className="text-gray-400 text-xs sm:text-sm mt-1">
-          Each Weekly Income Dashboard signal from the last 14 days, with the stock price when it was sent and the
-          official close on expiration day, so you can check every row yourself. High-conviction setups (A/B, score
-          75+) are shown at 2 contracts; others (C) at 1.
+          Each signal from the last 14 days, closed the way our Trade Management rules say: take profit at 50% of the
+          credit, stop out when the option doubles, exit near the strike before expiration, or close on expiration day.
+          A/B setups (score 75+) at 2 contracts; C setups at 1.
         </p>
       </div>
       {children}
@@ -160,20 +169,15 @@ export default function TwoWeekTradeResults() {
   }
 
   const pnlColor = (n: number) => (n > 0 ? "text-green-400" : n < 0 ? "text-red-400" : "text-white");
-  const rowPnl = (t: Trade) => {
-    if (t.status !== "OPEN") return t.held_pnl;
-    const p = prices[t.ticker];
-    return p ? estimateIfEndedToday(t, p).total : null;
-  };
+  const other = summary.pre_itm + summary.time_exits;
 
   return shell(
     <>
-      {/* Counts only — no dollar totals or averages */}
       <div className="grid grid-cols-3 gap-px bg-white/5">
         {[
-          { label: "Signals", value: String(summary.signals), sub: "last 14 days" },
-          { label: "Finished Past Strike", value: `${summary.wins} / ${summary.losses}`, sub: "kept / lost at expiration" },
-          { label: "Still Open", value: String(summary.open), sub: summary.open === 1 ? "trade" : "trades" },
+          { label: "Signals", value: String(summary.signals), sub: `${summary.open} still open` },
+          { label: "Profit Targets", value: String(summary.profit_targets), sub: "closed at 50% of credit" },
+          { label: "Stop Losses", value: String(summary.stop_losses), sub: other ? `+ ${other} other exits` : "closed at 2× credit" },
         ].map((s) => (
           <div key={s.label} className="bg-[#111] px-4 py-4">
             <p className="text-xs uppercase tracking-wider text-gray-500 font-mono">{s.label}</p>
@@ -188,76 +192,69 @@ export default function TwoWeekTradeResults() {
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-white/[0.03] text-gray-400 text-xs uppercase tracking-wider">
-              {["Dates", "Ticker", "Setup", "Grade", "Qty", "Credit", "Result", "Held to Exp."].map((h, i) => (
+              {["Signal", "Ticker", "Setup", "Grade", "Qty", "Credit", "Exit", "Est. P&L"].map((h, i) => (
                 <th key={h} className={`px-3 py-2 font-semibold whitespace-nowrap ${i >= 4 ? "text-right" : "text-left"}`}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {trades.map((t, i) => {
-              const live = t.status === "OPEN" && prices[t.ticker] ? estimateIfEndedToday(t, prices[t.ticker]) : undefined;
-              const pnl = rowPnl(t);
-              return (
-                <tr key={t.id} className={i % 2 === 0 ? "bg-white/[0.02]" : ""}>
-                  <td className="px-3 py-2.5 text-gray-400 whitespace-nowrap">
-                    {fmtDate(t.signaled_at)} → {fmtDate(t.expiration)}
-                    <div className="text-xs text-gray-500">sent {fmtTime(t.signaled_at)}</div>
-                  </td>
-                  <td className="px-3 py-2.5 font-bold text-white">{t.ticker}</td>
-                  <td className="px-3 py-2.5 text-gray-300 whitespace-nowrap">
-                    ${t.strike} {t.side === "PUT" ? "Put" : "Call"}
-                    <div><StockPath t={t} /></div>
-                  </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap"><span className={`px-1.5 py-0.5 rounded text-xs font-bold ${gradeStyle[t.grade]}`}>{t.grade}{t.score != null ? ` · ${t.score}` : ""}</span></td>
-                  <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums">{t.contracts}</td>
-                  <td className="px-3 py-2.5 text-right text-green-400/90 tabular-nums">{usd(t.credit_total)}</td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap"><StatusPill t={t} live={live} /></td>
-                  <td className={`px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap ${pnl == null ? "text-gray-500" : pnlColor(pnl)}`}>
-                    {pnl == null ? "—" : `${usd(pnl, true)}${t.status === "OPEN" ? "*" : ""}`}
-                  </td>
-                </tr>
-              );
-            })}
+            {trades.map((t, i) => (
+              <tr key={t.id} className={i % 2 === 0 ? "bg-white/[0.02]" : ""}>
+                <td className="px-3 py-2.5 text-gray-400 whitespace-nowrap">
+                  {fmtDate(t.signaled_at)}
+                  <div className="text-xs text-gray-500">{fmtTime(t.signaled_at)} · exp {fmtDate(t.expiration)}</div>
+                </td>
+                <td className="px-3 py-2.5 font-bold text-white">{t.ticker}</td>
+                <td className="px-3 py-2.5 text-gray-300">
+                  <span className="whitespace-nowrap">${t.strike} {t.side === "PUT" ? "Put" : "Call"}</span>
+                  <div><TradePath t={t} /></div>
+                </td>
+                <td className="px-3 py-2.5 whitespace-nowrap"><span className={`px-1.5 py-0.5 rounded text-xs font-bold ${gradeStyle[t.grade]}`}>{t.grade}{t.score != null ? ` · ${t.score}` : ""}</span></td>
+                <td className="px-3 py-2.5 text-right text-gray-300 tabular-nums">{t.contracts}</td>
+                <td className="px-3 py-2.5 text-right text-green-400/90 tabular-nums">{usd(t.credit_total)}</td>
+                <td className="px-3 py-2.5 text-right"><ExitPill t={t} livePrice={prices[t.ticker]} /></td>
+                <td className={`px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap ${t.model_pnl == null ? "text-gray-500" : pnlColor(t.model_pnl)}`}>
+                  {t.model_pnl == null ? "—" : `≈ ${usd(t.model_pnl, true)}`}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
 
       {/* Mobile cards */}
       <ul className="@2xl:hidden divide-y divide-white/5">
-        {trades.map((t) => {
-          const live = t.status === "OPEN" && prices[t.ticker] ? estimateIfEndedToday(t, prices[t.ticker]) : undefined;
-          const pnl = rowPnl(t);
-          return (
-            <li key={t.id} className="px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-bold text-white">{t.ticker}</span>
-                  <span className="text-gray-300 text-sm whitespace-nowrap">${t.strike} {t.side === "PUT" ? "Put" : "Call"}</span>
-                  <span className={`px-1.5 py-0.5 rounded text-xs font-bold ${gradeStyle[t.grade]}`}>{t.grade}</span>
-                </div>
-                <span className={`font-semibold tabular-nums whitespace-nowrap ${pnl == null ? "text-gray-500" : pnlColor(pnl)}`}>
-                  {pnl == null ? "—" : `${usd(pnl, true)}${t.status === "OPEN" ? "*" : ""}`}
-                </span>
+        {trades.map((t) => (
+          <li key={t.id} className="px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-bold text-white">{t.ticker}</span>
+                <span className="text-gray-300 text-sm whitespace-nowrap">${t.strike} {t.side === "PUT" ? "Put" : "Call"}</span>
+                <span className={`px-1.5 py-0.5 rounded text-xs font-bold ${gradeStyle[t.grade]}`}>{t.grade}</span>
               </div>
-              <div className="flex items-center justify-between gap-2 mt-1.5">
-                <span className="text-xs text-gray-500">
-                  {fmtDate(t.signaled_at)} {fmtTime(t.signaled_at)} → {fmtDate(t.expiration)} · {t.contracts}x · {usd(t.credit_total)} credit
-                </span>
-                <StatusPill t={t} live={live} />
-              </div>
-              <div className="mt-1"><StockPath t={t} /></div>
-            </li>
-          );
-        })}
+              <span className={`font-semibold tabular-nums whitespace-nowrap ${t.model_pnl == null ? "text-gray-500" : pnlColor(t.model_pnl)}`}>
+                {t.model_pnl == null ? "—" : `≈ ${usd(t.model_pnl, true)}`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 mt-1.5">
+              <span className="text-xs text-gray-500">
+                {fmtDate(t.signaled_at)} {fmtTime(t.signaled_at)} · exp {fmtDate(t.expiration)} · {t.contracts}x · {usd(t.credit_total)} credit
+              </span>
+              <ExitPill t={t} livePrice={prices[t.ticker]} />
+            </div>
+            <div className="mt-1"><TradePath t={t} /></div>
+          </li>
+        ))}
       </ul>
 
       <p className="px-4 sm:px-6 py-3 text-xs text-gray-500 border-t border-white/5 leading-relaxed">
-        "Held to Exp." is the credit taken in minus how far the stock finished past the strike at the official
-        expiration close, multiplied by contracts; no early exit is assumed. *Open trades show what the trade would be
-        if it ended at today's price. Only signals sent during market hours (9:30 AM–4:00 PM ET on trading days) are
-        listed. Credits are the signal's quoted price; actual fills may differ. Before commissions. Updated{" "}
-        {fmtDate(data.generated_at)}. Past results do not guarantee future performance. Educational only — not
-        financial advice.
+        <span className="text-[#f0b429] font-semibold">Estimated results — an approximation.</span>{" "}
+        Exits replay our Trade Management rules on each stock's daily open, high, low and close. Historical option
+        prices aren't available, so the option's value is estimated from the stock price using the volatility implied
+        by the signal's quoted credit. If a stop and a target could both have hit on the same day, the stop is assumed.
+        Real fills, slippage and volatility changes can differ. Only signals sent during market hours (9:30 AM–4:00 PM
+        ET on trading days) are listed. Before commissions. Updated {fmtDate(data.generated_at)}. Past results do not
+        guarantee future performance. Educational only — not financial advice.
       </p>
     </>,
   );

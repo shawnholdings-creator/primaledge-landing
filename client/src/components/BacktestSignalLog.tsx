@@ -5,7 +5,7 @@
    ============================================================ */
 
 import { useEffect, useState } from "react";
-import { fetchHistory, fmtSince, type HistTrade, type HistoryResponse } from "../data/historicalTrades";
+import { fetchHistory, fmtSince, daysBetween, EXIT_LABEL, type HistTrade, type HistoryResponse } from "../data/historicalTrades";
 
 /* ─── Types ─────────────────────────────────────────────────── */
 interface ModeledTrade {
@@ -49,15 +49,15 @@ interface TradesResponse {
 
 /* ─── Data Fetching Hook ────────────────────────────────────── */
 // While the live modeled-trade database is unavailable or empty, show the
-// REAL signal history at conviction sizing (A/B = 2 contracts, C = 1),
-// labeled "Historical". Live modeled data takes over automatically as soon
-// as /api/trades returns any trade.
+// REAL signal history scored with an APPROXIMATE replay of the dashboard
+// exit rules on daily stock prices (labeled as estimates). Live modeled data
+// takes over automatically as soon as /api/trades returns any trade.
 function hasRealTrades(d: TradesResponse | null) {
   return !!d && ((d.open?.length ?? 0) > 0 || (d.closed_14d?.length ?? 0) > 0 || (d.mtd?.count ?? 0) > 0);
 }
 
 function histToModeled(t: HistTrade): ModeledTrade {
-  const closedAt = t.status === "OPEN" ? null : `${t.expiration}T21:00:00Z`;
+  const closed = t.exit_reason != null;
   return {
     id: t.id,
     ticker: t.ticker,
@@ -65,18 +65,18 @@ function histToModeled(t: HistTrade): ModeledTrade {
     strike: t.strike,
     expiration: t.expiration,
     entry_credit: Math.round(t.credit_per_contract) / 100,
-    entry_stock_price: 0,
+    entry_stock_price: t.stock_price_at_signal ?? 0,
     entry_dte: 0,
     alerted_at: t.signaled_at,
-    status: t.status === "OPEN" ? "OPEN" : "CLOSED",
-    closed_at: closedAt,
-    exit_debit: null,
-    exit_reason: t.status === "OPEN" ? null : `Held to expiration · ${t.contracts}x`,
-    days_held: t.days_held,
-    gross_pnl: t.held_pnl,
+    status: closed ? "CLOSED" : "OPEN",
+    closed_at: closed && t.exit_date ? `${t.exit_date}T21:00:00Z` : null,
+    exit_debit: t.exit_price,
+    exit_reason: closed && t.exit_reason ? `${EXIT_LABEL[t.exit_reason]} (est.) · ${t.contracts}x` : null,
+    days_held: closed && t.exit_date ? daysBetween(t.signaled_at, t.exit_date) : null,
+    gross_pnl: t.model_pnl,
     fees: null,
-    net_pnl: t.held_pnl,
-    outcome: t.status === "OPEN" ? null : t.status,
+    net_pnl: t.model_pnl,
+    outcome: t.status === "WIN" || t.status === "LOSS" || t.status === "FLAT" ? t.status : null,
     tier: "standard",
     is_spread: false,
   };
@@ -87,7 +87,7 @@ function historyToTrades(h: HistoryResponse): TradesResponse {
   return {
     open: h.open.map(histToModeled),
     closed_14d: h.recent_closed.map(histToModeled),
-    mtd: { net_pnl: s.total_pnl, wins: s.wins, losses: s.losses, flats: 0, count: s.closed, win_rate: s.win_rate },
+    mtd: { net_pnl: s.model_total, wins: s.wins, losses: s.losses, flats: 0, count: s.closed, win_rate: s.closed ? (s.wins / s.closed) * 100 : 0 },
     data_health: { last_evaluated: h.generated_at, issues: [] },
   };
 }
@@ -227,7 +227,7 @@ export default function BacktestSignalLog() {
         </div>
         <p className="text-xs text-white/40 m-0">
           {isHistorical
-            ? "Every signal sent during market hours since launch, shown held to expiration. High-conviction setups (A/B, score 75+) at 2 contracts; others (C) at 1."
+            ? "Every signal sent during market hours since launch, scored with the dashboard's exit rules (profit target, stop loss, near-strike and time exits). Results are estimates. A/B setups at 2 contracts; C at 1."
             : "Rule-based simulated entries and exits using public market data. Not broker executions."}
         </p>
       </div>
@@ -244,8 +244,8 @@ export default function BacktestSignalLog() {
         {(isHistorical && hs
           ? [
               { label: "Trades", value: String(hs.closed), color: "text-white" },
-              { label: "Kept at Exp.", value: String(hs.wins), color: "text-white" },
-              { label: "Lost at Exp.", value: String(hs.losses), color: "text-white" },
+              { label: "Profit Targets", value: String(hs.profit_targets), color: "text-white" },
+              { label: "Stop Losses", value: String(hs.stop_losses), color: "text-white" },
             ]
           : [
           {
@@ -354,9 +354,9 @@ export default function BacktestSignalLog() {
                       { label: "Ticker", align: "left" },
                       { label: "Strike", align: "right" },
                       { label: "Entry Credit", align: "right" },
-                      { label: "Exit Debit", align: "right" },
+                      { label: isHistorical ? "Est. Exit" : "Exit Debit", align: "right" },
                       { label: "Days", align: "right" },
-                      { label: "Net P&L", align: "right" },
+                      { label: isHistorical ? "Est. P&L" : "Net P&L", align: "right" },
                       { label: "Outcome", align: "center" },
                       { label: "Exit Reason", align: "left" },
                     ].map((h) => (
@@ -458,7 +458,7 @@ export default function BacktestSignalLog() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-white/40">Exit</span>{" "}
+                      <span className="text-white/40">{isHistorical ? "Est. Exit" : "Exit"}</span>{" "}
                       <span className="text-white/60">
                         {t.exit_debit != null ? `$${t.exit_debit}` : "—"}
                       </span>
@@ -470,7 +470,7 @@ export default function BacktestSignalLog() {
                       </span>
                     </div>
                     <div>
-                      <span className="text-white/40">Net P&L</span>{" "}
+                      <span className="text-white/40">{isHistorical ? "Est. P&L" : "Net P&L"}</span>{" "}
                       <span
                         className={`font-semibold ${
                           (t.net_pnl ?? 0) >= 0
@@ -533,7 +533,7 @@ export default function BacktestSignalLog() {
         {/* ─── Disclosure ──────────────────────────────────────── */}
         <p className="text-xs text-gray-600 px-4 py-2 border-t border-white/5 m-0">
           {isHistorical
-            ? "Every signal sent since launch during market hours. Net P&L is held to expiration: the credit taken in minus how far the stock finished past the strike at the official expiration close; no early exit is assumed. Credits are the signal's quoted price; actual fills may differ. Before commissions. Past results do not guarantee future performance. Educational only — not financial advice."
+            ? "ESTIMATED RESULTS — an approximation. The dashboard's exit rules are replayed on each stock's daily open, high, low and close: close at a profit when the option falls to 50% of the credit, at a loss when it rises to 2× the credit, near the strike on the last session, or at the open on expiration day. Historical option prices aren't available, so they are estimated from the stock price using the volatility implied by each signal's quoted credit. When a stop and target could both have hit on the same day, the stop is assumed. Real fills, slippage and volatility changes can differ. Before commissions. Past results do not guarantee future performance. Educational only — not financial advice."
             : "Modeled results use public market data and rule-based simulated entries and exits. They are not broker executions. Quotes may be delayed or unavailable."}
         </p>
       </div>
