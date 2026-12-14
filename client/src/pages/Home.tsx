@@ -311,7 +311,6 @@ function TwoStrategies() {
             <ul className="text-xs text-gray-400 space-y-1 mt-1 list-none p-0">
               <li>✓ Short-duration, time-efficient setups</li>
               <li>✓ High-probability, AI-filtered opportunities</li>
-              <li>✓ 92.1% historical success rate · validated methodology</li>
             </ul>
             {/* Push notification preview */}
             <div className="my-3">

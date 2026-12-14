@@ -203,7 +203,6 @@ function AnimatedStat({ target, prefix = '', suffix = '', label, decimals = 0 }:
 export default function WeeklyIncomeHero() {
   const { openLoginModal } = useLoginModal();
   const [isMobile, setIsMobile] = useState(false);
-  const [showTrades, setShowTrades] = useState(false);
 
   // Recent trades from Gist
   const { trades: recentTrades, loading: tradesLoading, error: tradesError } = useRecentTrades();
@@ -292,143 +291,8 @@ export default function WeeklyIncomeHero() {
           </h1>
         </section>
 
-        {/* ─── 3. Credibility: Animated Stats + Trade Log ──── */}
-        <section style={{ ...sectionGap, animation: 'wih-fadeUp 0.7s ease-out 0.1s both' }}>
-
-          {/* 4-stat grid */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: isMobile ? '1fr 1fr' : '1fr 1fr 1fr 1fr',
-            gap: 12,
-            width: '100%',
-            maxWidth: 640,
-            margin: '0 auto 20px',
-          }}>
-            {([
-              { target: 92.1, suffix: '%',      label: 'Avg Win Rate',          decimals: 1 },
-              { target: 385,  prefix: '$',       label: 'Avg Income / Setup',     decimals: 0 },
-              { target: 5.5,  suffix: ' days',   label: 'Avg Hold Time',         decimals: 1 },
-              { target: 76,   suffix: ' trades', label: 'Sample Trades',         decimals: 0 },
-            ] as const).map((s, i) => (
-              <AnimatedStat key={i} target={s.target} prefix={'prefix' in s ? s.prefix : ''} suffix={'suffix' in s ? s.suffix : ''} label={s.label} decimals={s.decimals} />
-            ))}
-          </div>
-
-          {/* Footnote */}
-          <p style={{
-            fontSize: 12,
-            color: '#6b7280',
-            textAlign: 'center',
-            marginBottom: 20,
-            lineHeight: 1.5,
-          }}>
-            *Validated across 13 symbols · 76 setups · 18-month period (Jan 2025–Jun 2026). Past results do not guarantee future performance.
-          </p>
-
-          {/* Collapsible trade log */}
-          <button
-            onClick={() => setShowTrades(v => !v)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-              margin: '0 auto 12px',
-              background: 'none',
-              border: 'none',
-              color: '#4ade80',
-              fontSize: 13,
-              cursor: 'pointer',
-              textDecoration: 'underline',
-              textUnderlineOffset: '2px',
-              fontFamily: T.fontMono,
-              transition: 'color 0.15s',
-              minHeight: 44,
-              padding: '12px 16px',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#86efac'; }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = '#4ade80'; }}
-          >
-            {showTrades ? 'Hide sample trades ▲' : 'See sample trades →'}
-          </button>
-
-          <div style={{
-            overflow: 'hidden',
-            transition: 'max-height 0.3s ease, opacity 0.3s ease',
-            maxHeight: showTrades ? 500 : 0,
-            opacity: showTrades ? 1 : 0,
-          }}>
-            <div style={{
-              width: '100%',
-              maxWidth: 640,
-              margin: '0 auto 16px',
-              borderRadius: 12,
-              border: '1px solid rgba(255,255,255,0.1)',
-              overflow: 'hidden',
-            }}>
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 520 }}>
-                  <thead>
-                    <tr style={{ background: 'rgba(255,255,255,0.05)' }}>
-                      {['Ticker', 'Date', 'Setup Level', 'Income', 'Days', 'P&L', 'Result'].map((h, i) => (
-                        <th key={h} style={{
-                          padding: '8px 12px',
-                          textAlign: i < 3 ? 'left' : 'right',
-                          color: '#9ca3af',
-                          fontSize: 12,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.08em',
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                        }}>{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[
-                      { ticker: 'QQQ',  date: 'Apr 09, 2025', strike: '$419 Setup', credit: '$410', days: 9, pnl: '+$410',   win: true  },
-                      { ticker: 'TSLA', date: 'May 01, 2025', strike: '$240 Setup', credit: '$668', days: 7, pnl: '+$493',   win: true  },
-                      { ticker: 'MSTR', date: 'Apr 02, 2025', strike: '$267 Setup', credit: '$797', days: 6, pnl: '-$2,631', win: false },
-                      { ticker: 'META', date: 'Apr 24, 2025', strike: '$465 Setup', credit: '$678', days: 4, pnl: '+$383',   win: true  },
-                      { ticker: 'LLY',  date: 'Oct 22, 2025', strike: '$752 Setup', credit: '$558', days: 5, pnl: '+$384',   win: true  },
-                      { ticker: 'GLD',  date: 'Mar 11, 2026', strike: '$450 Setup', credit: '$255', days: 7, pnl: '-$745',   win: false },
-                      { ticker: 'BLK',  date: 'Jan 20, 2026', strike: '$1032 Setup',credit: '$602', days: 2, pnl: '+$336',   win: true  },
-                      { ticker: 'SPY',  date: 'Apr 09, 2025', strike: '$495 Setup', credit: '$422', days: 9, pnl: '+$422',   win: true  },
-                    ].map((t, i) => (
-                      <tr key={i} style={{ background: i % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
-                        <td style={{ padding: '8px 12px', fontWeight: 700, color: T.white, whiteSpace: 'nowrap' }}>{t.ticker}</td>
-                        <td style={{ padding: '8px 12px', color: '#6b7280', fontSize: 12, whiteSpace: 'nowrap' }}>{t.date}</td>
-                        <td style={{ padding: '8px 12px', color: '#d1d5db', whiteSpace: 'nowrap' }}>{t.strike}</td>
-                        <td style={{ padding: '8px 12px', textAlign: 'right', color: '#4ade80', fontWeight: 600 }}>{t.credit}</td>
-                        <td style={{ padding: '8px 12px', textAlign: 'right', color: '#9ca3af' }}>{t.days}d</td>
-                        <td style={{ padding: '8px 12px', textAlign: 'right', fontWeight: 600, color: t.win ? '#4ade80' : '#f87171' }}>{t.pnl}</td>
-                        <td style={{ padding: '8px 12px', textAlign: 'right' }}>
-                          <span style={{
-                            background: t.win ? 'rgba(74,222,128,0.15)' : 'rgba(248,113,113,0.15)',
-                            color: t.win ? '#4ade80' : '#f87171',
-                            fontSize: 12,
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: 9999,
-                          }}>{t.win ? 'WIN' : 'LOSS'}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p style={{
-                fontSize: 12,
-                color: '#4b5563',
-                padding: '8px 12px',
-                borderTop: '1px solid rgba(255,255,255,0.05)',
-                margin: 0,
-              }}>
-                Historical validation · Jan 2025–Jun 2026 · 76 total setups · 92.1% historical success rate. Educational only — not financial advice.
-              </p>
-            </div>
-          </div>
-
-        </section>
+        {/* ─── 3. Credibility block removed 2026-12-13: the "92.1% / $385 / 76 setups / Jan 2025–Jun 2026"
+             validation figures had no supporting code or data (see income_engine_review.md). ─── */}
 
         {/* ─── Backtest Signal Log — shared component ──────────── */}
         {!tradesLoading && (
