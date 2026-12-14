@@ -36,7 +36,7 @@ type Trade = {
 type TrackRecord = {
   window_days: number;
   generated_at: string;
-  summary: { signals: number; open: number; profit_targets: number; stop_losses: number; pre_itm: number; time_exits: number };
+  summary: { signals: number; closed: number; open: number; profit_targets: number; stop_losses: number; pre_itm: number; time_exits: number; contracts: number; model_total: number };
   trades: Trade[];
 };
 
@@ -173,7 +173,12 @@ export default function TwoWeekTradeResults() {
 
   return shell(
     <>
-      <div className="grid grid-cols-3 gap-px bg-white/5">
+      <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-px bg-white/5">
+        <div data-testid="estimated-total" className="bg-[#111] px-4 py-4">
+          <p className="text-xs uppercase tracking-wider text-gray-500 font-mono">Est. Total P&amp;L</p>
+          <p className={`text-xl sm:text-2xl font-black mt-1 tabular-nums ${pnlColor(summary.model_total)}`}>≈ {usd(summary.model_total, true)}</p>
+          <p className="text-xs text-gray-500 mt-0.5">{summary.closed} closed · {summary.contracts} contracts</p>
+        </div>
         {[
           { label: "Signals", value: String(summary.signals), sub: `${summary.open} still open` },
           { label: "Profit Targets", value: String(summary.profit_targets), sub: "closed at 50% of credit" },

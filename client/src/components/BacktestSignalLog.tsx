@@ -243,9 +243,9 @@ export default function BacktestSignalLog() {
       <div className="border-x border-white/10 grid grid-cols-3">
         {(isHistorical && hs
           ? [
-              { label: "Trades", value: String(hs.closed), color: "text-white" },
-              { label: "Profit Targets", value: String(hs.profit_targets), color: "text-white" },
-              { label: "Stop Losses", value: String(hs.stop_losses), color: "text-white" },
+              { label: "Est. Total P&L", value: `≈ ${fmtCurrency(hs.model_total)}`, color: hs.model_total >= 0 ? "text-green-400" : "text-red-400" },
+              { label: "Profit Targets", value: `${hs.profit_targets} of ${hs.closed}`, color: "text-white" },
+              { label: "Stop Losses", value: `${hs.stop_losses} of ${hs.closed}`, color: "text-white" },
             ]
           : [
           {
